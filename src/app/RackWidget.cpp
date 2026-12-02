@@ -17,6 +17,9 @@
 #include <asset.hpp>
 #include <patch.hpp>
 #include <helpers.hpp>
+#if defined ARCH_WASM
+	#include <wasm/files.hpp>
+#endif
 
 
 namespace rack {
@@ -1096,6 +1099,18 @@ void RackWidget::loadSelection(std::string path) {
 }
 
 void RackWidget::loadSelectionDialog() {
+#if defined ARCH_WASM
+	// Web: the file chooser is asynchronous
+	wasm::openFileAsync(".vcvs", [](const std::string& path) {
+		try {
+			APP->scene->rack->loadSelection(path);
+		}
+		catch (Exception& e) {
+			osdialog_message(OSDIALOG_WARNING, OSDIALOG_OK, e.what());
+		}
+	});
+	return;
+#endif
 	std::string dir = settings::lastSelectionDirectory;
 
 	// Use fallback <Rack user dir>/selections
@@ -1148,11 +1163,16 @@ void RackWidget::saveSelection(std::string path) {
 void RackWidget::saveSelectionDialog() {
 	std::string dir = settings::lastSelectionDirectory;
 
+#if defined ARCH_WASM
+	// Web: selections are only downloaded (nothing in Rack lists stored selections)
+	dir = wasm::exportDir();
+#else
 	// Use fallback <Rack user dir>/selections
 	if (dir == "" || !system::isDirectory(dir)) {
 		dir = asset::user("selections");
 		system::createDirectory(dir);
 	}
+#endif
 
 	osdialog_filters* filters = osdialog_filters_parse(SELECTION_FILTERS);
 	DEFER({osdialog_filters_free(filters);});
@@ -1171,7 +1191,11 @@ void RackWidget::saveSelectionDialog() {
 
 	saveSelection(path);
 
+#if defined ARCH_WASM
+	wasm::offerDownload(path);
+#else
 	settings::lastSelectionDirectory = system::getDirectory(path);
+#endif
 }
 
 void RackWidget::copyClipboardSelection() {

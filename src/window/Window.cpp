@@ -32,6 +32,10 @@
 	#include <GLFW/glfw3native.h>
 #endif
 
+#if defined ARCH_WASM
+	#include <emscripten.h>
+#endif
+
 
 namespace rack {
 namespace window {
@@ -112,6 +116,27 @@ struct Window::Internal {
 
 	bool fbDirtyOnSubpixelChange = true;
 	int fbCount = 0;
+
+#if defined ARCH_WASM
+	/** Key and character events held back until the next frame, starting with Ctrl/Cmd+V: the browser delivers the
+	clipboard text in a paste event after the keydown, and Rack must see the key only once the text has arrived. */
+	struct QueuedKeyEvent {
+		bool isChar;
+		int key;
+		int scancode;
+		int action;
+		int mods;
+		unsigned int codepoint;
+	};
+	std::vector<QueuedKeyEvent> keyQueue;
+	/** Cursor position (window coordinates) last used to compute the mouse delta while the cursor is locked */
+	double cursorLockLastX = 0.0;
+	double cursorLockLastY = 0.0;
+	/** Whether the browser had the pointer locked in the previous frame */
+	bool pointerLocked = false;
+	/** Set during scrollCallback() for a pinch or Ctrl+wheel event, so getMods() reports Ctrl */
+	bool scrollCtrl = false;
+#endif
 };
 
 
@@ -145,8 +170,33 @@ static void windowMaximizeCallback(GLFWwindow* win, int maximized) {
 }
 
 
+#if defined ARCH_WASM
+/** On desktop, GLFW delivers input inside Window::step() right after nvgReset(), so handlers that measure text (e.g.
+TextField::getTextPosition()) see a clean NanoVG state. Browser events arrive between frames, after the last frame left
+its state behind, so reset it here. */
+static void wasmPrepareEvent() {
+	Window* window = APP->window;
+	nvgReset(window->vg);
+	if (window->uiFont)
+		bndSetFont(window->uiFont->handle);
+}
+
+static void cursorPosCallback(GLFWwindow* win, double xpos, double ypos);
+#endif
+
+
 static void mouseButtonCallback(GLFWwindow* win, int button, int action, int mods) {
 	contextSet((Context*) glfwGetWindowUserPointer(win));
+#if defined ARCH_WASM
+	wasmPrepareEvent();
+	// Rack applies button events at the cursor position of the last frame. Browser events arrive between frames, and at
+	// low frame rates a click right after a move would land at the old position, so update it first.
+	{
+		double xpos, ypos;
+		glfwGetCursorPos(win, &xpos, &ypos);
+		cursorPosCallback(win, xpos, ypos);
+	}
+#endif
 #if defined ARCH_MAC
 	// Remap Ctrl-left click to right click on Mac
 	if (button == GLFW_MOUSE_BUTTON_LEFT && (mods & RACK_MOD_MASK) == GLFW_MOD_CONTROL) {
@@ -158,6 +208,20 @@ static void mouseButtonCallback(GLFWwindow* win, int button, int action, int mod
 		button = GLFW_MOUSE_BUTTON_MIDDLE;
 		mods &= ~(GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
 	}
+#endif
+#if defined ARCH_WASM
+	if (isMacPlatform()) {
+		// Remap Ctrl-left click to right click and Ctrl-shift-left click to middle click on Mac
+		if (button == GLFW_MOUSE_BUTTON_LEFT && (mods & RACK_MOD_MASK) == GLFW_MOD_CONTROL) {
+			button = GLFW_MOUSE_BUTTON_RIGHT;
+			mods &= ~GLFW_MOD_CONTROL;
+		}
+		if (button == GLFW_MOUSE_BUTTON_LEFT && (mods & RACK_MOD_MASK) == (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT)) {
+			button = GLFW_MOUSE_BUTTON_MIDDLE;
+			mods &= ~(GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+		}
+	}
+	mods = wasmRemapMods(mods);
 #endif
 
 	APP->event->handleButton(APP->window->internal->lastMousePos, button, action, mods);
@@ -175,6 +239,26 @@ static void cursorPosCallback(GLFWwindow* win, double xpos, double ypos) {
 	math::Vec mousePos;
 	math::Vec mouseDelta;
 
+#if defined ARCH_WASM
+	// Cursor lock uses the browser's pointer lock (GLFW_CURSOR_DISABLED), which emscripten-glfw turns into a cursor
+	// position that keeps moving with the mouse. Locking and unlocking are asynchronous, and on unlock the position
+	// jumps back to where the lock started, so the delta is taken from the previous position and ignored on changes.
+	bool pointerLocked = (glfwGetInputMode(win, GLFW_CURSOR) == GLFW_CURSOR_DISABLED);
+	bool pointerLockChanged = (pointerLocked != window->internal->pointerLocked);
+	window->internal->pointerLocked = pointerLocked;
+	if (window->internal->cursorLocked || pointerLocked) {
+		mousePos = (math::Vec(window->internal->cursorLockedPosX, window->internal->cursorLockedPosY) / ratio).round();
+		if (window->internal->cursorLocked && !pointerLockChanged)
+			mouseDelta = math::Vec(xpos - window->internal->cursorLockLastX, ypos - window->internal->cursorLockLastY) / ratio;
+		window->internal->cursorLockLastX = xpos;
+		window->internal->cursorLockLastY = ypos;
+		if (!window->internal->cursorLocked) {
+			// Unlocked by Rack, still waiting for the browser to release the pointer.
+			window->internal->lastMousePos = mousePos;
+		}
+	}
+	else
+#else
 	if (window->internal->cursorLocked) {
 		mousePos = (math::Vec(window->internal->cursorLockedPosX, window->internal->cursorLockedPosY) / ratio).round();
 		mouseDelta = math::Vec(xpos - width / 2, ypos - height / 2) / ratio;
@@ -182,7 +266,9 @@ static void cursorPosCallback(GLFWwindow* win, double xpos, double ypos) {
 		// Reset cursor to center of screen
 		glfwSetCursorPos(win, width / 2, height / 2);
 	}
-	else {
+	else
+#endif
+	{
 		mousePos = (math::Vec(xpos, ypos) / ratio).round();
 		mouseDelta = mousePos - window->internal->lastMousePos;
 
@@ -201,6 +287,9 @@ static void cursorPosCallback(GLFWwindow* win, double xpos, double ypos) {
 
 static void cursorEnterCallback(GLFWwindow* win, int entered) {
 	contextSet((Context*) glfwGetWindowUserPointer(win));
+#if defined ARCH_WASM
+	wasmPrepareEvent();
+#endif
 	if (!entered) {
 		APP->event->handleLeave();
 	}
@@ -209,26 +298,135 @@ static void cursorEnterCallback(GLFWwindow* win, int entered) {
 
 static void scrollCallback(GLFWwindow* win, double x, double y) {
 	contextSet((Context*) glfwGetWindowUserPointer(win));
+#if defined ARCH_WASM
+	wasmPrepareEvent();
+#endif
 	math::Vec scrollDelta = math::Vec(x, y);
 #if defined ARCH_MAC
 	scrollDelta = scrollDelta.mult(10.0);
+#elif defined ARCH_WASM
+	// emscripten-glfw reports 1 step per 100 px of browser wheel delta. 50 Rack px per step matches desktop Rack
+	// on Linux/Windows for a mouse wheel notch.
+	bool wheelCtrl = wasmWheelCtrl();
+	// getMods() has the physical Ctrl key as GLFW_MOD_SUPER on Mac (see wasmRemapMods())
+	int physicalCtrl = isMacPlatform() ? GLFW_MOD_SUPER : GLFW_MOD_CONTROL;
+	bool pinch = wheelCtrl && !(APP->window->getMods() & physicalCtrl);
+	if (pinch) {
+		// Trackpad pinch: browsers send wheel events with ctrlKey and deltaY = -100 ln(scale). Scale so that Rack's
+		// zoom (2^(scrollDelta.y / 200) per event in RackScrollWidget) follows the fingers.
+		scrollDelta = scrollDelta.mult(200.0 / std::log(2.0));
+	}
+	else {
+		scrollDelta = scrollDelta.mult(50.0);
+	}
 #else
 	scrollDelta = scrollDelta.mult(50.0);
 #endif
 
+#if defined ARCH_WASM
+	// Ctrl+wheel and pinch zoom the rack. The physical Ctrl key is already in getMods() on Linux/Windows; a pinch
+	// carries ctrlKey without any key being held.
+	APP->window->internal->scrollCtrl = wheelCtrl;
 	APP->event->handleScroll(APP->window->internal->lastMousePos, scrollDelta);
+	APP->window->internal->scrollCtrl = false;
+#else
+	APP->event->handleScroll(APP->window->internal->lastMousePos, scrollDelta);
+#endif
 }
+
+
+#if defined ARCH_WASM
+static void wasmCharEvent(unsigned int codepoint) {
+	APP->event->handleText(APP->window->internal->lastMousePos, codepoint);
+}
+
+
+/** Body of keyCallback() on desktop. Returns whether Rack consumed the event. */
+static bool wasmKeyEvent(int key, int scancode, int action, int mods) {
+	if (APP->event->handleKey(APP->window->internal->lastMousePos, key, scancode, action, mods))
+		return true;
+
+	// Keyboard/mouse MIDI driver
+	if (action == GLFW_PRESS && (mods & RACK_MOD_MASK) == 0) {
+		keyboard::press(key);
+	}
+	if (action == GLFW_RELEASE) {
+		keyboard::release(key);
+	}
+	return false;
+}
+
+
+/** Dispatches key events held back since the previous frame. Called from Window::step(). */
+static void wasmFlushKeyQueue(Window* window) {
+	std::vector<Window::Internal::QueuedKeyEvent> queue;
+	std::swap(queue, window->internal->keyQueue);
+	for (const Window::Internal::QueuedKeyEvent& e : queue) {
+		if (e.isChar) {
+			wasmCharEvent(e.codepoint);
+		}
+		else {
+			wasmKeyEvent(e.key, e.scancode, e.action, e.mods);
+		}
+	}
+}
+#endif
 
 
 static void charCallback(GLFWwindow* win, unsigned int codepoint) {
 	contextSet((Context*) glfwGetWindowUserPointer(win));
+#if defined ARCH_WASM
+	wasmPrepareEvent();
+	// emscripten-glfw sends a character for every keydown with a printable key, including shortcuts such as Ctrl+A.
+	// Desktop GLFW does not. Keep characters typed with AltGr (reported as Ctrl+Alt) and with Option on Mac.
+	{
+		int mods = APP->window->getMods();
+		bool shortcut;
+		if (isMacPlatform())
+			// Cmd (GLFW_MOD_CONTROL after wasmRemapMods()) or Ctrl (GLFW_MOD_SUPER)
+			shortcut = mods & (GLFW_MOD_CONTROL | GLFW_MOD_SUPER);
+		else
+			shortcut = ((mods & GLFW_MOD_CONTROL) && !(mods & GLFW_MOD_ALT)) || (mods & GLFW_MOD_SUPER);
+		if (shortcut || codepoint < 32 || codepoint == 127)
+			return;
+	}
+	if (!APP->window->internal->keyQueue.empty()) {
+		APP->window->internal->keyQueue.push_back({true, 0, 0, 0, 0, codepoint});
+		return;
+	}
+	wasmCharEvent(codepoint);
+#else
 	if (APP->event->handleText(APP->window->internal->lastMousePos, codepoint))
 		return;
+#endif
 }
 
 
 static void keyCallback(GLFWwindow* win, int key, int scancode, int action, int mods) {
 	contextSet((Context*) glfwGetWindowUserPointer(win));
+#if defined ARCH_WASM
+	wasmPrepareEvent();
+	mods = wasmRemapMods(mods);
+	if (action != GLFW_RELEASE)
+		wasmRecordKeyName(key);
+	Window::Internal* internal = APP->window->internal;
+
+	bool paste = (action == GLFW_PRESS && key == GLFW_KEY_V && (mods & RACK_MOD_MASK & RACK_MOD_CTRL));
+	if (paste || !internal->keyQueue.empty()) {
+		// Wait for the browser's paste event (see Internal::keyQueue). Later events keep their order.
+		internal->keyQueue.push_back({false, key, scancode, action, mods, 0});
+		wasmSetLastKeyResult(false, true);
+		return;
+	}
+
+	bool copy = (action == GLFW_PRESS && (key == GLFW_KEY_C || key == GLFW_KEY_X) && (mods & RACK_MOD_MASK & RACK_MOD_CTRL));
+	bool consumed = wasmKeyEvent(key, scancode, action, mods);
+	if (copy && consumed) {
+		// Rack has put text on its clipboard. The browser's copy event that follows writes it to the system clipboard.
+		wasmSetClipboardPending(glfwGetClipboardString(win));
+	}
+	wasmSetLastKeyResult(consumed, false);
+#else
 	if (APP->event->handleKey(APP->window->internal->lastMousePos, key, scancode, action, mods))
 		return;
 
@@ -239,17 +437,31 @@ static void keyCallback(GLFWwindow* win, int key, int scancode, int action, int 
 	if (action == GLFW_RELEASE) {
 		keyboard::release(key);
 	}
+#endif
 }
 
 
 static void dropCallback(GLFWwindow* win, int count, const char** paths) {
 	contextSet((Context*) glfwGetWindowUserPointer(win));
+#if defined ARCH_WASM
+	wasmPrepareEvent();
+#endif
 	std::vector<std::string> pathsVec;
 	for (int i = 0; i < count; i++) {
 		pathsVec.push_back(paths[i]);
 	}
 	APP->event->handleDrop(APP->window->internal->lastMousePos, pathsVec);
 }
+
+
+#if defined ARCH_WASM
+void wasmDrop(double x, double y, int count, const char** paths) {
+	Window* window = APP->window;
+	float ratio = window->pixelRatio / window->windowRatio;
+	window->internal->lastMousePos = (math::Vec(x, y) / ratio).round();
+	dropCallback(window->win, count, paths);
+}
+#endif
 
 
 static void errorCallback(int error, const char* description) {
@@ -271,11 +483,21 @@ Window::Window() {
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 #endif
+#if !defined ARCH_WASM
 	glfwWindowHint(GLFW_DOUBLEBUFFER, GLFW_TRUE);
+#endif
 	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
 #if defined ARCH_MAC
 	glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_TRUE);
+#endif
+#if defined ARCH_WASM
+	// emscripten-glfw passes the major version to emscripten_webgl_create_context(): 2 means WebGL2.
+	glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 2);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+	// Opaque canvas
+	glfwWindowHint(GLFW_ALPHA_BITS, 0);
 #endif
 
 	// Create window
@@ -289,6 +511,18 @@ Window::Window() {
 	glfwGetWindowContentScale(win, &contentScale, NULL);
 	INFO("Window content scale: %f", contentScale);
 
+#if defined ARCH_WASM
+	// The canvas fills the browser window, so the saved window size, position and maximized state do not apply, and
+	// there is no minimum size.
+	wasmInitWindow(win);
+	glfwShowWindow(win);
+
+	glfwSetWindowUserPointer(win, contextGet());
+	// GLFW_LOCK_KEY_MODS is not implemented by emscripten-glfw.
+	(void) windowPosCallback;
+	(void) windowSizeCallback;
+	(void) windowMaximizeCallback;
+#else
 	glfwSetWindowSizeLimits(win, WINDOW_SIZE_MIN.x, WINDOW_SIZE_MIN.y, GLFW_DONT_CARE, GLFW_DONT_CARE);
 	if (settings::windowSize.x > 0 && settings::windowSize.y > 0) {
 		glfwSetWindowSize(win, settings::windowSize.x, settings::windowSize.y);
@@ -303,11 +537,22 @@ Window::Window() {
 
 	glfwSetWindowUserPointer(win, contextGet());
 	glfwSetInputMode(win, GLFW_LOCK_KEY_MODS, 1);
+#endif
 
 	glfwMakeContextCurrent(win);
+#if !defined ARCH_WASM
 	glfwSwapInterval(0);
+#else
+	// emscripten-glfw maps the swap interval to the main loop timing (0 would mean setTimeout instead of
+	// requestAnimationFrame), and no main loop exists yet at this point.
+#endif
 	const GLFWvidmode* monitorMode = glfwGetVideoMode(glfwGetPrimaryMonitor());
+#if defined ARCH_WASM
+	// emscripten-glfw returns NULL. Browsers do not expose the refresh rate; requestAnimationFrame follows it.
+	if (monitorMode && monitorMode->refreshRate > 0) {
+#else
 	if (monitorMode->refreshRate > 0) {
+#endif
 		internal->monitorRefreshRate = monitorMode->refreshRate;
 	}
 	else {
@@ -316,9 +561,12 @@ Window::Window() {
 	}
 
 	// Set window callbacks
+#if !defined ARCH_WASM
+	// In the browser these would only record the canvas geometry in settings. emscripten-glfw has no maximize callback.
 	glfwSetWindowPosCallback(win, windowPosCallback);
 	glfwSetWindowSizeCallback(win, windowSizeCallback);
 	glfwSetWindowMaximizeCallback(win, windowMaximizeCallback);
+#endif
 	glfwSetMouseButtonCallback(win, mouseButtonCallback);
 	// Call this ourselves, but on every frame instead of only when the mouse moves
 	// glfwSetCursorPosCallback(win, cursorPosCallback);
@@ -326,8 +574,13 @@ Window::Window() {
 	glfwSetScrollCallback(win, scrollCallback);
 	glfwSetCharCallback(win, charCallback);
 	glfwSetKeyCallback(win, keyCallback);
+#if !defined ARCH_WASM
 	glfwSetDropCallback(win, dropCallback);
+#else
+	// emscripten-glfw has no drop callback; files dropped on the page arrive through window::wasmDrop().
+#endif
 
+#if !defined ARCH_WASM
 	// Set up GLEW
 	glewExperimental = GL_TRUE;
 	err = glewInit();
@@ -335,6 +588,9 @@ Window::Window() {
 		osdialog_message(OSDIALOG_ERROR, OSDIALOG_OK, "Could not initialize GLEW. Does your graphics card support OpenGL 2.0 or greater? If so, make sure you have the latest graphics drivers installed.");
 		throw Exception("Could not initialize GLEW");
 	}
+#else
+	(void) err;
+#endif
 
 	const GLubyte* vendor = glGetString(GL_VENDOR);
 	const GLubyte* renderer = glGetString(GL_RENDERER);
@@ -354,6 +610,9 @@ Window::Window() {
 	vg = nvgCreateGL3(nvgFlags);
 #elif defined NANOVG_GLES2
 	vg = nvgCreateGLES2(nvgFlags);
+#if defined ARCH_WASM
+	fbVg = nvgCreateSharedGLES2(vg, nvgFlags);
+#endif
 #endif
 	if (!vg) {
 		osdialog_message(OSDIALOG_ERROR, OSDIALOG_OK, "Could not initialize NanoVG. Does your graphics card support OpenGL 2.0 or greater? If so, make sure you have the latest graphics drivers installed.");
@@ -393,6 +652,9 @@ Window::~Window() {
 	nvgDeleteGL3(vg);
 #elif defined NANOVG_GLES2
 	nvgDeleteGLES2(vg);
+#if defined ARCH_WASM
+	nvgDeleteGLES2(fbVg);
+#endif
 #endif
 
 	glfwDestroyWindow(win);
@@ -408,16 +670,33 @@ math::Vec Window::getSize() {
 
 
 void Window::setSize(math::Vec size) {
+#if defined ARCH_WASM
+	// The canvas follows the browser window.
+#else
 	size = size.max(WINDOW_SIZE_MIN);
 	glfwSetWindowSize(win, size.x, size.y);
+#endif
 }
 
 
 void Window::run() {
 	internal->frame = 0;
+#if defined ARCH_WASM
+	// The browser drives frames with requestAnimationFrame. With simulate_infinite_loop, this call
+	// unwinds the stack and never returns, so code after run() in main() is not reached.
+	emscripten_set_main_loop_arg([](void* arg) {
+		Window* window = (Window*) arg;
+		if (glfwWindowShouldClose(window->win)) {
+			emscripten_cancel_main_loop();
+			return;
+		}
+		window->step();
+	}, this, 0, true);
+#else
 	while (!glfwWindowShouldClose(win)) {
 		step();
 	}
+#endif
 }
 
 
@@ -438,8 +717,16 @@ void Window::step() {
 	// Poll events
 	// Save and restore context because event handler set their own context based on which window they originate from.
 	Context* context = contextGet();
+#if defined ARCH_WASM
+	wasmPollEvents();
+#endif
 	glfwPollEvents();
 	contextSet(context);
+#if defined ARCH_WASM
+	// Key events held back for the paste event (see Internal::keyQueue)
+	if (!internal->keyQueue.empty())
+		wasmFlushKeyQueue(this);
+#endif
 
 	// In case glfwPollEvents() sets another OpenGL context
 	glfwMakeContextCurrent(win);
@@ -497,7 +784,12 @@ void Window::step() {
 		// t2 = system::getTime();
 
 		// Render scene
+#if defined ARCH_WASM
+		// GLFW_ICONIFIED is not implemented; browsers stop requestAnimationFrame for hidden tabs.
+		bool visible = glfwGetWindowAttrib(win, GLFW_VISIBLE);
+#else
 		bool visible = glfwGetWindowAttrib(win, GLFW_VISIBLE) && !glfwGetWindowAttrib(win, GLFW_ICONIFIED);
+#endif
 		if (visible) {
 			// Update and render
 			nvgBeginFrame(vg, fbWidth, fbHeight, pixelRatio);
@@ -518,15 +810,23 @@ void Window::step() {
 		// t4 = system::getTime();
 	}
 
+#if !defined ARCH_WASM
 	glfwSwapBuffers(win);
+#else
+	// The browser presents the WebGL canvas after the requestAnimationFrame callback returns.
+#endif
 
 	// Limit frame rate
+#if !defined ARCH_WASM
 	if (settings::frameRateLimit > 0) {
 		double remaining = getFrameDurationRemaining();
 		if (remaining > 0.0) {
 			system::sleep(remaining);
 		}
 	}
+#else
+	// requestAnimationFrame paces frames; sleeping here would block the browser's main thread.
+#endif
 
 	// t5 = system::getTime();
 	// DEBUG("pre-step %6.1f step %6.1f draw %6.1f nvgEndFrame %6.1f glfwSwapBuffers %6.1f total %6.1f",
@@ -637,7 +937,12 @@ void Window::screenshotModules(const std::string& screenshotsDir, float zoom) {
 
 
 void Window::close() {
+#if defined ARCH_WASM
+	// Closing would stop the main loop and leave a frozen page; the user closes the browser tab instead.
+	INFO("Window close requested; ignored in the browser");
+#else
 	glfwSetWindowShouldClose(win, GLFW_TRUE);
+#endif
 }
 
 
@@ -646,6 +951,17 @@ void Window::cursorLock() {
 		return;
 	if (internal->cursorLocked)
 		return;
+
+#if defined ARCH_WASM
+	// Browser pointer lock. The request must come from a user gesture: Rack calls this from onDragStart, i.e. inside
+	// the mousedown event handler. The cursor position keeps changing while locked; see cursorPosCallback().
+	glfwGetCursorPos(win, &internal->cursorLockedPosX, &internal->cursorLockedPosY);
+	internal->cursorLockLastX = internal->cursorLockedPosX;
+	internal->cursorLockLastY = internal->cursorLockedPosY;
+	internal->cursorLocked = true;
+	glfwSetInputMode(win, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+	return;
+#endif
 
 	// GLFW_CURSOR_DISABLED is buggy.
 	// https://github.com/glfw/glfw/issues/2523
@@ -665,6 +981,13 @@ void Window::cursorUnlock() {
 		return;
 	if (!internal->cursorLocked)
 		return;
+
+#if defined ARCH_WASM
+	// The browser restores the cursor position when it releases the pointer.
+	internal->cursorLocked = false;
+	glfwSetInputMode(win, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+	return;
+#endif
 
 	// Restore cursor position when locked
 	glfwSetCursorPos(win, internal->cursorLockedPosX, internal->cursorLockedPosY);
@@ -710,11 +1033,23 @@ int Window::getMods() {
 	if (glfwGetKey(win, GLFW_KEY_LEFT_SUPER) == GLFW_PRESS || glfwGetKey(win, GLFW_KEY_RIGHT_SUPER) == GLFW_PRESS)
 		mods |= GLFW_MOD_SUPER;
 #endif
+#if defined ARCH_WASM
+	// Cmd acts as Ctrl on Mac
+	mods = wasmRemapMods(mods);
+	// Pinch or Ctrl+wheel being dispatched
+	if (internal->scrollCtrl)
+		mods |= GLFW_MOD_CONTROL;
+#endif
 	return mods;
 }
 
 
 void Window::setFullScreen(bool fullScreen) {
+#if defined ARCH_WASM
+	// Fullscreen API on the page; needs a recent user gesture (F11 or the View menu provide one).
+	wasmSetFullScreen(fullScreen);
+	return;
+#endif
 	if (!fullScreen) {
 		glfwSetWindowMonitor(win, NULL, internal->lastWindowX, internal->lastWindowY, internal->lastWindowWidth, internal->lastWindowHeight, GLFW_DONT_CARE);
 	}
@@ -729,6 +1064,9 @@ void Window::setFullScreen(bool fullScreen) {
 
 
 bool Window::isFullScreen() {
+#if defined ARCH_WASM
+	return wasmIsFullScreen();
+#endif
 	GLFWmonitor* monitor = glfwGetWindowMonitor(win);
 	return monitor != NULL;
 }

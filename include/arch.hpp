@@ -18,3 +18,8 @@
 #if defined __linux__
 	#define ARCH_LIN 1
 #endif
+#if defined __EMSCRIPTEN__
+	#if !defined ARCH_WASM
+		#define ARCH_WASM 1
+	#endif
+#endif

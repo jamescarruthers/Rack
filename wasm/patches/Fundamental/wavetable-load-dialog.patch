@@ -1,0 +1,51 @@
+Fundamental: asynchronous "Load wavetable" file chooser for WT VCO and WT LFO in the browser.
+"Save wavetable" needs no patch: wasm/src/osdialog_wasm.cpp downloads the file it writes.
+Applied by wasm/plugins.mk to a copy of the plugin's src/ directory; the checkout is not modified.
+
+--- a/src/Wavetable.hpp
++++ b/src/Wavetable.hpp
+@@ -3,6 +3,10 @@
+ #include <osdialog.h>
+ #include "dr_wav.h"
+ #include <thread>
++#if defined ARCH_WASM
++	#include <memory>
++	#include <wasm/files.hpp>
++#endif
+ 
+ 
+ static const char WAVETABLE_LOAD_FILTERS[] = "WAV:wav,WAV,aif,AIF,aiff,AIFF,f32,s8,i8,s16,i16,s24,i24,s32,i32";
+@@ -20,6 +24,15 @@
+ 	size_t waveLen = 0;
+ 	/** Name of loaded wavetable. */
+ 	std::string filename;
++#if defined ARCH_WASM
++	/** Web: expires when this Wavetable is destroyed, for the asynchronous file chooser. A copy gets its own. */
++	struct WasmAlive {
++		std::shared_ptr<bool> token = std::make_shared<bool>(true);
++		WasmAlive() {}
++		WasmAlive(const WasmAlive&) {}
++		WasmAlive& operator=(const WasmAlive&) {return *this;}
++	} wasmAlive;
++#endif
+ 
+ 	// Interpolated wavetables
+ 	/** Upsampling factor. No upsampling if 0. */
+@@ -240,6 +253,17 @@
+ 		osdialog_filters* filters = osdialog_filters_parse(WAVETABLE_LOAD_FILTERS);
+ 		DEFER({osdialog_filters_free(filters);});
+ 
++#if defined ARCH_WASM
++		// Web: the browser's file chooser is asynchronous. The module may be gone when the file arrives.
++		std::weak_ptr<bool> alive = wasmAlive.token;
++		rack::wasm::openFileAsync(rack::wasm::acceptFromFilters(filters), [this, alive](const std::string& path) {
++			if (alive.expired())
++				return;
++			load(path);
++			filename = system::getFilename(path);
++		});
++		return;
++#endif
+ 		char* pathC = osdialog_file(OSDIALOG_OPEN, wavetableDir.empty() ? NULL : wavetableDir.c_str(), NULL, filters);
+ 		if (!pathC) {
+ 			// Fail silently

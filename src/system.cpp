@@ -27,6 +27,14 @@
 	#include <sys/sysctl.h>
 #endif
 
+#if defined ARCH_WASM
+	#include <time.h> // for clock_gettime
+	#include <emscripten.h> // for emscripten_get_callstack
+	#include <emscripten/version.h>
+	// window.open, implemented in wasm/js/library_files.js
+	extern "C" void rack_open_url(const char* url);
+#endif
+
 #if defined ARCH_WIN
 	#include <windows.h>
 	#include <shellapi.h>
@@ -719,6 +727,11 @@ std::string getStackTrace() {
 		s += string::f("%d: %s 0x%" PRIx64 "\n", stackLen - i - 1, symbol->Name, symbol->Address);
 	}
 	free(symbol);
+#elif defined ARCH_WASM
+	(void) stackLen;
+	char buf[16384];
+	emscripten_get_callstack(EM_LOG_C_STACK, buf, sizeof(buf));
+	s += buf;
 #endif
 
 	return s;
@@ -735,6 +748,9 @@ std::string getStackTrace() {
 #if defined ARCH_MAC
 	static int64_t startCounter = 0;
 	static double counterTime = 0.0;
+#endif
+#if defined ARCH_WASM
+	static double startTime = 0.0;
 #endif
 
 static void initTime() {
@@ -759,6 +775,12 @@ static void initTime() {
 	mach_timebase_info(&tb);
 	counterTime = 1e-9 * (double) tb.numer / tb.denom;
 #endif
+#if defined ARCH_WASM
+	// CLOCK_MONOTONIC is performance.timeOrigin + performance.now(), consistent across Workers
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	startTime = ts.tv_sec + ts.tv_nsec * 1e-9;
+#endif
 }
 
 
@@ -775,6 +797,10 @@ double getTime() {
 #elif defined ARCH_MAC
 	int64_t counter = mach_absolute_time();
 	return (counter - startCounter) * counterTime;
+#elif defined ARCH_WASM
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec * 1e-9 - startTime;
 #else
 	return 0.0;
 #endif
@@ -861,6 +887,8 @@ std::string getOperatingSystemInfo() {
 	GetVersionExW(&info);
 	// See https://docs.microsoft.com/en-us/windows/desktop/api/winnt/ns-winnt-_osversioninfoa for a list of Windows version numbers.
 	return string::f("Windows %lu.%lu", info.dwMajorVersion, info.dwMinorVersion);
+#elif defined ARCH_WASM
+	return string::f("WebAssembly (Emscripten %d.%d.%d)", __EMSCRIPTEN_MAJOR__, __EMSCRIPTEN_MINOR__, __EMSCRIPTEN_TINY__);
 #endif
 }
 
@@ -870,6 +898,12 @@ void openBrowser(const std::string& url) {
 		return;
 
 	INFO("Opening browser URL %s", url.c_str());
+
+#if defined ARCH_WASM
+	// Web: open a new tab (window.open, run on the main browser thread)
+	rack_open_url(url.c_str());
+	return;
+#endif
 
 	std::string urlL = url;
 	std::thread t([=] {
@@ -894,6 +928,11 @@ void openDirectory(const std::string& path) {
 		return;
 
 	INFO("Opening directory %s", path.c_str());
+
+#if defined ARCH_WASM
+	// Web: the virtual filesystem cannot be shown to the user
+	return;
+#endif
 
 	std::string pathL = path;
 	std::thread t([=] {
@@ -927,6 +966,9 @@ void runProcessDetached(const std::string& path) {
 	if (ShellExecuteExW(&shExInfo)) {
 		// Do nothing
 	}
+#elif defined ARCH_WASM
+	// Web: no processes
+	WARN("Cannot run %s in the browser", path.c_str());
 #else
 	// Not implemented on Linux or Mac
 	assert(0);
@@ -941,6 +983,9 @@ uint32_t getFpuFlags() {
 	uint64_t fpcr;
 	__asm__ volatile("mrs %0, fpcr" : "=r" (fpcr));
 	return fpcr;
+#elif defined ARCH_WASM
+	// WebAssembly has no FPU control register
+	return 0;
 #endif
 }
 

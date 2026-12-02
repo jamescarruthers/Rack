@@ -121,6 +121,9 @@ void TextField::onSelectText(const SelectTextEvent& e) {
 void TextField::onSelectKey(const SelectKeyEvent& e) {
 #if defined ARCH_MAC
 	#define TEXTFIELD_MOD_CTRL RACK_MOD_ALT
+#elif defined ARCH_WASM
+	// Word movement is Option+arrow on Mac, Ctrl+arrow elsewhere (Cmd arrives as RACK_MOD_CTRL, see event.hpp)
+	#define TEXTFIELD_MOD_CTRL (window::isMacPlatform() ? RACK_MOD_ALT : RACK_MOD_CTRL)
 #else
 	#define TEXTFIELD_MOD_CTRL RACK_MOD_CTRL
 #endif
@@ -227,6 +230,8 @@ void TextField::onSelectKey(const SelectKeyEvent& e) {
 		if (e.isKeyCommand(GLFW_KEY_HOME)
 #if defined ARCH_MAC
 			|| e.isKeyCommand(GLFW_KEY_LEFT, RACK_MOD_CTRL)
+#elif defined ARCH_WASM
+			|| (window::isMacPlatform() && e.isKeyCommand(GLFW_KEY_LEFT, RACK_MOD_CTRL))
 #endif
 		) {
 			cursorToLineStart();
@@ -237,6 +242,8 @@ void TextField::onSelectKey(const SelectKeyEvent& e) {
 		if (e.isKeyCommand(GLFW_KEY_HOME, GLFW_MOD_SHIFT)
 #if defined ARCH_MAC
 			|| e.isKeyCommand(GLFW_KEY_LEFT, RACK_MOD_CTRL | GLFW_MOD_SHIFT)
+#elif defined ARCH_WASM
+			|| (window::isMacPlatform() && e.isKeyCommand(GLFW_KEY_LEFT, RACK_MOD_CTRL | GLFW_MOD_SHIFT))
 #endif
 		) {
 			cursorToLineStart();
@@ -246,6 +253,8 @@ void TextField::onSelectKey(const SelectKeyEvent& e) {
 		if (e.isKeyCommand(GLFW_KEY_END)
 #if defined ARCH_MAC
 			|| e.isKeyCommand(GLFW_KEY_RIGHT, RACK_MOD_CTRL)
+#elif defined ARCH_WASM
+			|| (window::isMacPlatform() && e.isKeyCommand(GLFW_KEY_RIGHT, RACK_MOD_CTRL))
 #endif
 		) {
 			cursorToLineEnd();
@@ -256,6 +265,8 @@ void TextField::onSelectKey(const SelectKeyEvent& e) {
 		if (e.isKeyCommand(GLFW_KEY_END, GLFW_MOD_SHIFT)
 #if defined ARCH_MAC
 			|| e.isKeyCommand(GLFW_KEY_RIGHT, RACK_MOD_CTRL | GLFW_MOD_SHIFT)
+#elif defined ARCH_WASM
+			|| (window::isMacPlatform() && e.isKeyCommand(GLFW_KEY_RIGHT, RACK_MOD_CTRL | GLFW_MOD_SHIFT))
 #endif
 		) {
 			cursorToLineEnd();

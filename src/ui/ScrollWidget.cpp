@@ -155,7 +155,12 @@ void ScrollWidget::onHoverScroll(const HoverScrollEvent& e) {
 	math::Vec scrollDelta = e.scrollDelta;
 	// Flip coordinates if shift is held
 	// Mac (or GLFW?) already does this for us.
-#if !defined ARCH_MAC
+#if defined ARCH_WASM
+	// Browsers already turn Shift+wheel into horizontal deltas on most platforms. Flip only a purely vertical delta.
+	int mods = APP->window->getMods();
+	if (((mods & RACK_MOD_MASK) & GLFW_MOD_SHIFT) && scrollDelta.x == 0.f)
+		scrollDelta = scrollDelta.flip();
+#elif !defined ARCH_MAC
 	int mods = APP->window->getMods();
 	if ((mods & RACK_MOD_MASK) & GLFW_MOD_SHIFT)
 		scrollDelta = scrollDelta.flip();

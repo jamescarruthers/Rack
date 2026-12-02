@@ -88,6 +88,10 @@ static void initSystemDir() {
 	// Use the current working directory as the default path on Linux.
 	systemDir = system::getWorkingDirectory();
 #endif
+#if defined ARCH_WASM
+	// Read-only files preloaded by Emscripten (--preload-file)
+	systemDir = "/rack";
+#endif
 }
 
 
@@ -163,6 +167,10 @@ static void initUserDir() {
 
 	// Rack <2.5.0 used ~/.Rack2
 	oldUserDir = system::join(homeDir, ".Rack" + APP_VERSION_MAJOR);
+#endif
+
+#if defined ARCH_WASM
+	userDir = "/user";
 #endif
 
 	// If userDir doesn't exist but oldUserDir does, attempt to move it and inform user.

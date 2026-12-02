@@ -29,6 +29,9 @@
 #include <context.hpp>
 #include <plugin/callbacks.hpp>
 #include <settings.hpp>
+#if defined ARCH_WASM
+	#include <wasm/plugin_static.hpp>
+#endif
 
 
 namespace rack {
@@ -49,7 +52,10 @@ static void* getSymbol(void* handle, const char* name) {
 	if (!handle)
 		return NULL;
 
-#if defined ARCH_WIN
+#if defined ARCH_WASM
+	// Plugin::handle points to the plugin's wasm::StaticPlugin entry
+	return wasm::getStaticPluginSymbol((const wasm::StaticPlugin*) handle, name);
+#elif defined ARCH_WIN
 	return (void*) GetProcAddress((HMODULE) handle, name);
 #else
 	return dlsym(handle, name);
@@ -96,6 +102,16 @@ static void* loadLibrary(std::string libraryPath) {
 typedef void (*InitCallback)(Plugin*);
 
 static InitCallback loadPluginCallback(Plugin* plugin) {
+#if defined ARCH_WASM
+	// No dynamic loading: plugins are linked into the binary and listed in wasm::staticPlugins.
+	for (const wasm::StaticPlugin* sp = wasm::staticPlugins; sp->slug; sp++) {
+		if (plugin->slug == sp->slug) {
+			plugin->handle = (void*) sp;
+			return sp->init;
+		}
+	}
+	throw Exception("Plugin %s is not linked into this build", plugin->slug.c_str());
+#endif
 	// Load plugin library
 	std::string libraryExt;
 #if defined ARCH_LIN
@@ -269,6 +285,15 @@ void init() {
 	// Load Core
 	loadPlugin("");
 
+#if defined ARCH_WASM
+	// Load statically linked plugins from their preloaded directories
+	pluginsPath = asset::system("plugins");
+	for (const wasm::StaticPlugin* sp = wasm::staticPlugins; sp->slug; sp++) {
+		loadPlugin(system::join(pluginsPath, sp->slug));
+	}
+	return;
+#endif
+
 	// Get user plugins directory
 	if (settings::devMode) {
 		pluginsPath = asset::user("plugins");
@@ -337,7 +362,9 @@ static void destroyPlugin(Plugin* plugin) {
 
 	// Free library handle
 	if (handle) {
-#if defined ARCH_WIN
+#if defined ARCH_WASM
+		// Statically linked: nothing to unload
+#elif defined ARCH_WIN
 		FreeLibrary((HINSTANCE) handle);
 #else
 		dlclose(handle);

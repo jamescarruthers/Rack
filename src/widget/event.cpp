@@ -56,6 +56,11 @@ std::string getKeyCommandName(int key, int mods) {
 	if (mods & RACK_MOD_CTRL) {
 #if defined ARCH_MAC
 		modsName += "⌘";
+#elif defined ARCH_WASM
+		if (window::isMacPlatform())
+			modsName += "⌘";
+		else
+			modsName += string::translate("key.ctrl");
 #else
 		modsName += string::translate("key.ctrl");
 #endif
@@ -397,7 +402,12 @@ bool EventState::handleKey(math::Vec pos, int key, int scancode, int action, int
 		eSelectKey.context = &cSelectKey;
 		eSelectKey.key = key;
 		eSelectKey.scancode = scancode;
+#if defined ARCH_WASM
+		// emscripten-glfw names keys by position ("DOM_PK_A"); use the layout-dependent name from the browser event.
+		const char* keyName = window::wasmGetKeyName(key);
+#else
 		const char* keyName = glfwGetKeyName(key, GLFW_KEY_UNKNOWN);
+#endif
 		if (keyName)
 			eSelectKey.keyName = keyName;
 		eSelectKey.action = action;
@@ -414,7 +424,11 @@ bool EventState::handleKey(math::Vec pos, int key, int scancode, int action, int
 	eHoverKey.pos = pos;
 	eHoverKey.key = key;
 	eHoverKey.scancode = scancode;
+#if defined ARCH_WASM
+	const char* keyName = window::wasmGetKeyName(key);
+#else
 	const char* keyName = glfwGetKeyName(key, GLFW_KEY_UNKNOWN);
+#endif
 	if (keyName)
 		eHoverKey.keyName = keyName;
 	eHoverKey.action = action;

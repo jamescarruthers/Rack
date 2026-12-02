@@ -131,9 +131,15 @@ int main(int argc, char* argv[]) {
 	system::init();
 	system::resetFpuFlags();
 	asset::init();
+#if defined ARCH_WASM
+	// Web: no log file. Messages go to the browser console (see logger.cpp). A log file in the persistent
+	// user directory would never get its end marker (closing a tab never runs the shutdown code below), so
+	// logger::wasTruncated() would report a crash on every visit.
+#else
 	if (!settings::devMode) {
 		logger::logPath = asset::user("log.txt");
 	}
+#endif
 	logger::init();
 	random::init();
 

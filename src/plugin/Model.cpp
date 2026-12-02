@@ -191,11 +191,14 @@ void Model::appendContextMenu(ui::Menu* menu, bool inBrowser) {
 	}
 
 	// plugin folder
+#if !defined ARCH_WASM
+	// Web: the plugin's files are in the page's virtual file system and cannot be opened
 	if (plugin->path != "") {
 		menu->addChild(createMenuItem(string::translate("Model.pluginDir"), "", [=]() {
 			system::openDirectory(plugin->path);
 		}));
 	}
+#endif
 
 	// Favorite
 	std::string favoriteRightText;

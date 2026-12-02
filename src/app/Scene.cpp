@@ -175,10 +175,13 @@ void Scene::onHoverKey(const HoverKeyEvent& e) {
 			APP->patch->loadTemplateDialog();
 			e.consume(this);
 		}
+#if !defined ARCH_WASM
+		// Web: a page cannot quit
 		if (e.isKeyCommand(GLFW_KEY_Q, RACK_MOD_CTRL)) {
 			APP->window->close();
 			e.consume(this);
 		}
+#endif
 		if (e.isKeyCommand(GLFW_KEY_O, RACK_MOD_CTRL)) {
 			APP->patch->loadDialog();
 			e.consume(this);

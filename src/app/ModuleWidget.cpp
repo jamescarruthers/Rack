@@ -17,6 +17,9 @@
 #include <history.hpp>
 #include <string.hpp>
 #include <componentlibrary.hpp>
+#if defined ARCH_WASM
+	#include <wasm/files.hpp>
+#endif
 
 
 namespace rack {
@@ -630,6 +633,21 @@ void ModuleWidget::loadTemplate() {
 }
 
 void ModuleWidget::loadDialog() {
+#if defined ARCH_WASM
+	// Web: the file chooser is asynchronous. The module may be gone when the file arrives.
+	WeakPtr<ModuleWidget> weakThis = this;
+	wasm::openFileAsync(".vcvm", [=](const std::string& path) {
+		if (!weakThis)
+			return;
+		try {
+			weakThis->loadAction(path);
+		}
+		catch (Exception& e) {
+			osdialog_message(OSDIALOG_WARNING, OSDIALOG_OK, e.what());
+		}
+	});
+	return;
+#endif
 	std::string presetDir = model->getUserPresetDirectory();
 	system::createDirectories(presetDir);
 
@@ -748,6 +766,10 @@ void ModuleWidget::saveDialog() {
 		path += ".vcvm";
 
 	save(path);
+#if defined ARCH_WASM
+	// Web: the preset is kept in the user preset directory (listed in the Preset menu) and downloaded
+	wasm::offerDownload(path);
+#endif
 }
 
 void ModuleWidget::disconnect() {

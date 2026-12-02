@@ -29,6 +29,9 @@ const std::string APP_VERSION = TOSTRING(_RACK_VERSION);
 #elif defined ARCH_LIN
 	const std::string APP_OS = "lin";
 	const std::string APP_OS_NAME = "Linux";
+#elif defined ARCH_WASM
+	const std::string APP_OS = "web";
+	const std::string APP_OS_NAME = "Web";
 #endif
 #if defined ARCH_X64
 	const std::string APP_CPU = "x64";
@@ -36,6 +39,9 @@ const std::string APP_VERSION = TOSTRING(_RACK_VERSION);
 #elif defined ARCH_ARM64
 	const std::string APP_CPU = "arm64";
 	const std::string APP_CPU_NAME = "ARM64";
+#elif defined ARCH_WASM
+	const std::string APP_CPU = "wasm";
+	const std::string APP_CPU_NAME = "WebAssembly";
 #endif
 const std::string API_URL = "https://api.vcvrack.com";
 

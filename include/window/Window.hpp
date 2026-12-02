@@ -7,6 +7,16 @@
 #include <math.hpp>
 #include <window/Svg.hpp>
 
+#if defined ARCH_WASM
+// WebGL2 context through Emscripten; NanoVG uses its GLES2 backend.
+#include <GLES3/gl3.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#include <nanovg.h>
+#define NANOVG_GLES2
+#include <nanovg_gl.h>
+#include <nanovg_gl_utils.h>
+#else
 #define GLEW_STATIC
 #define GLEW_NO_GLU
 #include <GL/glew.h>
@@ -15,6 +25,7 @@
 #define NANOVG_GL2
 #include <nanovg_gl.h>
 #include <nanovg_gl_utils.h>
+#endif
 
 
 namespace rack {
@@ -128,6 +139,30 @@ struct Window {
 
 PRIVATE void init();
 PRIVATE void destroy();
+
+#if defined ARCH_WASM
+// Browser glue, defined in wasm/src/window_wasm.cpp. isMacPlatform() is declared in widget/event.hpp.
+/** Swaps GLFW_MOD_CONTROL and GLFW_MOD_SUPER on Mac so that Cmd acts as RACK_MOD_CTRL. */
+PRIVATE int wasmRemapMods(int mods);
+/** Records the layout-dependent name of `key` from the keyboard event being dispatched. */
+PRIVATE void wasmRecordKeyName(int key);
+/** Replacement for glfwGetKeyName(key, 0): last recorded name of a printable key, or NULL. */
+PRIVATE const char* wasmGetKeyName(int key);
+/** Whether the latest wheel event had ctrlKey set (Ctrl+wheel, or a trackpad pinch). */
+PRIVATE bool wasmWheelCtrl();
+/** Tells the browser key filter whether Rack consumed (or deferred) the key event being dispatched. */
+PRIVATE void wasmSetLastKeyResult(bool consumed, bool deferred);
+/** Text to write to the system clipboard in the copy/cut event following the current keydown. */
+PRIVATE void wasmSetClipboardPending(const char* text);
+PRIVATE void wasmInitWindow(GLFWwindow* win);
+/** Per-frame checks before glfwPollEvents() (devicePixelRatio changes) */
+PRIVATE void wasmPollEvents();
+PRIVATE void wasmSetFullScreen(bool fullScreen);
+PRIVATE bool wasmIsFullScreen();
+/** Delivers files dropped on the page (already written to the file system) to Rack as a drop at window position
+(x, y) in CSS pixels, like the GLFW drop callback on desktop. Defined in src/window/Window.cpp. */
+PRIVATE void wasmDrop(double x, double y, int count, const char** paths);
+#endif
 
 
 } // namespace window

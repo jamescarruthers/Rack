@@ -13,6 +13,17 @@ Use this instead of GLFW_MOD_CONTROL, since Cmd should be used on Mac in place o
 #if defined ARCH_MAC
 	#define RACK_MOD_CTRL GLFW_MOD_SUPER
 	#define RACK_MOD_CTRL_NAME "⌘"
+#elif defined ARCH_WASM
+	namespace rack {
+	namespace window {
+	/** Whether the browser runs on macOS/iOS. Defined in wasm/src/window_wasm.cpp. */
+	bool isMacPlatform();
+	} // namespace window
+	} // namespace rack
+	// The platform is only known at runtime. Window.cpp swaps the Ctrl and Cmd modifier bits on Mac, so Cmd arrives
+	// as GLFW_MOD_CONTROL and RACK_MOD_CTRL keeps its Linux/Windows value.
+	#define RACK_MOD_CTRL GLFW_MOD_CONTROL
+	#define RACK_MOD_CTRL_NAME (rack::window::isMacPlatform() ? "⌘" : "Ctrl")
 #else
 	#define RACK_MOD_CTRL GLFW_MOD_CONTROL
 	#define RACK_MOD_CTRL_NAME "Ctrl"

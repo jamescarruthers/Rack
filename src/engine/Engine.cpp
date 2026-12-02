@@ -18,6 +18,12 @@
 
 
 namespace rack {
+#if defined ARCH_WASM
+namespace wasm {
+/** Defined in wasm/src/webaudio.cpp. Limits the thread count to what the pthread pool can host. */
+int clampEngineThreadCount(int threadCount);
+} // namespace wasm
+#endif
 namespace engine {
 
 
@@ -569,7 +575,11 @@ void Engine::stepBlock(int frames) {
 	}
 
 	// Launch workers
+#if defined ARCH_WASM
+	Engine_relaunchWorkers(this, wasm::clampEngineThreadCount(settings::threadCount));
+#else
 	Engine_relaunchWorkers(this, settings::threadCount);
+#endif
 
 	// Step individual frames
 	for (int i = 0; i < frames; i++) {

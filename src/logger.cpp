@@ -4,6 +4,10 @@
 #include <asset.hpp>
 #include <system.hpp>
 #include <settings.hpp>
+#if defined ARCH_WASM
+	#include <string.hpp>
+	#include <emscripten.h>
+#endif
 // #include <unistd.h> // for dup2
 
 
@@ -96,6 +100,21 @@ static const int levelColors[] = {
 };
 
 static void logVa(Level level, const char* filename, int line, const char* func, const char* format, va_list args) {
+#if defined ARCH_WASM
+	// Also send every message to the browser console (console.debug/info/warn/error by level)
+	{
+		va_list argsCopy;
+		va_copy(argsCopy, args);
+		std::string msg = string::fV(format, argsCopy);
+		va_end(argsCopy);
+		static const int levelFlags[] = {EM_LOG_DEBUG, EM_LOG_INFO, EM_LOG_WARN, EM_LOG_ERROR};
+		emscripten_log(EM_LOG_CONSOLE | levelFlags[level], "[%.03f %s %s:%d %s] %s", system::getTime(), levelLabels[level], filename, line, func, msg.c_str());
+	}
+	// Without a log file (standalone.cpp sets no logPath on the web), the console above is the only output.
+	// Writing to stderr as well would duplicate every line, and from a pthread it would block on the main thread.
+	if (outputFile == stderr)
+		return;
+#endif
 	if (!outputFile)
 		return;
 

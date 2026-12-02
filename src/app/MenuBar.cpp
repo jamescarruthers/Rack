@@ -25,6 +25,9 @@
 #include <plugin.hpp>
 #include <patch.hpp>
 #include <library.hpp>
+#if defined ARCH_WASM
+	#include <wasm/files.hpp>
+#endif
 
 
 namespace rack {
@@ -81,6 +84,22 @@ struct FileButton : MenuButton {
 			APP->patch->loadDialog();
 		}));
 
+#if defined ARCH_WASM
+		// Web: list only patches that still exist in the browser's storage (<user>/patches)
+		std::list<std::string> recentPaths;
+		for (const std::string& path : settings::recentPatchPaths) {
+			if (system::isFile(path))
+				recentPaths.push_back(path);
+		}
+		menu->addChild(createSubmenuItem(string::translate("MenuBar.file.openRecent"), "", [=](ui::Menu* menu) {
+			for (const std::string& path : recentPaths) {
+				std::string name = system::getStem(path);
+				menu->addChild(createMenuItem(name, "", [=]() {
+					APP->patch->loadPathDialog(path);
+				}));
+			}
+		}, recentPaths.empty()));
+#else
 		menu->addChild(createSubmenuItem(string::translate("MenuBar.file.openRecent"), "", [](ui::Menu* menu) {
 			for (const std::string& path : settings::recentPatchPaths) {
 				std::string name = system::getStem(path);
@@ -89,6 +108,7 @@ struct FileButton : MenuButton {
 				}));
 			}
 		}, settings::recentPatchPaths.empty()));
+#endif
 
 		menu->addChild(createMenuItem(string::translate("MenuBar.file.save"), widget::getKeyCommandName(GLFW_KEY_S, RACK_MOD_CTRL), []() {
 			APP->patch->saveDialog();
@@ -117,11 +137,14 @@ struct FileButton : MenuButton {
 			APP->scene->rack->loadSelectionDialog();
 		}, false, true));
 
+#if !defined ARCH_WASM
+		// Web: a page cannot quit; close the tab instead
 		menu->addChild(new ui::MenuSeparator);
 
 		menu->addChild(createMenuItem(string::translate("MenuBar.file.quit"), widget::getKeyCommandName(GLFW_KEY_Q, RACK_MOD_CTRL), []() {
 			APP->window->close();
 		}));
+#endif
 	}
 };
 
@@ -522,6 +545,43 @@ struct ViewButton : MenuButton {
 						free(s);
 					}, false, true));
 
+#if defined ARCH_WASM
+					// Web: the colour picker is asynchronous. The list may have changed when the colour arrives.
+					(void) selectColor;
+					menu->addChild(createMenuItem(string::translate("MenuBar.view.cableColors.setColor"), "", [=]() {
+						if (i >= settings::cableColors.size())
+							return;
+						wasm::pickColorAsync(color, [=](NVGcolor newColor) {
+							if (i >= settings::cableColors.size())
+								return;
+							std::memcpy(&settings::cableColors[i], &newColor, sizeof(newColor));
+						});
+					}, false, true));
+
+					menu->addChild(createMenuItem(string::translate("MenuBar.view.cableColors.newColorAbove"), "", [=]() {
+						if (i >= settings::cableColors.size())
+							return;
+						wasm::pickColorAsync(color, [=](NVGcolor newColor) {
+							if (i >= settings::cableColors.size())
+								return;
+							settings::cableLabels.resize(settings::cableColors.size());
+							settings::cableColors.insert(settings::cableColors.begin() + i, newColor);
+							settings::cableLabels.insert(settings::cableLabels.begin() + i, "");
+						});
+					}, false, true));
+
+					menu->addChild(createMenuItem(string::translate("MenuBar.view.cableColors.newColorBelow"), "", [=]() {
+						if (i >= settings::cableColors.size())
+							return;
+						wasm::pickColorAsync(color, [=](NVGcolor newColor) {
+							if (i >= settings::cableColors.size())
+								return;
+							settings::cableLabels.resize(settings::cableColors.size());
+							settings::cableColors.insert(settings::cableColors.begin() + i + 1, newColor);
+							settings::cableLabels.insert(settings::cableLabels.begin() + i + 1, "");
+						});
+					}, false, true));
+#else
 					menu->addChild(createMenuItem(string::translate("MenuBar.view.cableColors.setColor"), "", [=]() {
 						if (i >= settings::cableColors.size())
 							return;
@@ -552,6 +612,7 @@ struct ViewButton : MenuButton {
 						settings::cableColors.insert(settings::cableColors.begin() + i + 1, newColor);
 						settings::cableLabels.insert(settings::cableLabels.begin() + i + 1, "");
 					}, false, true));
+#endif
 
 					menu->addChild(createMenuItem(string::translate("MenuBar.view.cableColors.moveUp"), "", [=]() {
 						if (i < 1 || i >= settings::cableColors.size())
@@ -974,8 +1035,12 @@ struct LibraryButton : MenuButton {
 		if (library::restartRequested) {
 			library::restartRequested = false;
 			if (osdialog_message(OSDIALOG_INFO, OSDIALOG_OK_CANCEL, string::translate("MenuBar.library.restart").c_str())) {
+#if defined ARCH_WASM
+				wasm::reloadPage();
+#else
 				APP->window->close();
 				settings::restart = true;
+#endif
 			}
 		}
 
@@ -1024,14 +1089,19 @@ struct HelpButton : MenuButton {
 
 		menu->addChild(new ui::MenuSeparator);
 
+#if !defined ARCH_WASM
+		// Web: the user folder is in the browser's IndexedDB and cannot be opened
 		menu->addChild(createMenuItem(string::translate("MenuBar.help.userFolder"), "", [=]() {
 			system::openDirectory(asset::user(""));
 		}));
+#endif
 
 		menu->addChild(createMenuItem(string::translate("MenuBar.help.changelog"), "", [=]() {
 			system::openBrowser("https://github.com/VCVRack/Rack/blob/v2/CHANGELOG.md");
 		}));
 
+#if !defined ARCH_WASM
+		// Web: no update check (no network access); the page is updated by reloading
 		if (library::isAppUpdateAvailable()) {
 			menu->addChild(createMenuItem(string::f(string::translate("MenuBar.help.update"), APP_NAME), APP_VERSION + " → " + library::appVersion, [=]() {
 				system::openBrowser(library::appDownloadUrl);
@@ -1045,6 +1115,7 @@ struct HelpButton : MenuButton {
 				t.detach();
 			}, false, true));
 		}
+#endif
 	}
 
 	void step() override {
@@ -1136,9 +1207,12 @@ struct MenuBar : widget::OpaqueWidget {
 		engineButton->text = string::translate("MenuBar.engine");
 		layout->addChild(engineButton);
 
+#if !defined ARCH_WASM
+		// Web: no VCV Library (login, plugin downloads and updates need the network and dynamic loading)
 		LibraryButton* libraryButton = new LibraryButton;
 		libraryButton->text = string::translate("MenuBar.library");
 		layout->addChild(libraryButton);
+#endif
 
 		HelpButton* helpButton = new HelpButton;
 		helpButton->text = string::translate("MenuBar.help");
@@ -1186,8 +1260,13 @@ void appendLanguageMenu(ui::Menu* menu) {
 			// Request restart
 			std::string msg = string::f(string::translate("MenuBar.help.language.restart"), string::translate("language"));
 			if (osdialog_message(OSDIALOG_INFO, OSDIALOG_OK_CANCEL, msg.c_str())) {
+#if defined ARCH_WASM
+				// Web: "restart" is a page reload after saving settings and the autosave
+				wasm::reloadPage();
+#else
 				APP->window->close();
 				settings::restart = true;
+#endif
 			}
 		}));
 	}

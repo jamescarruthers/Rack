@@ -14,6 +14,9 @@
 #include <history.hpp>
 #include <settings.hpp>
 #include <plugin.hpp>
+#if defined ARCH_WASM
+	#include <wasm/files.hpp>
+#endif
 
 
 namespace rack {
@@ -140,7 +143,12 @@ void Manager::save(std::string path) {
 
 
 void Manager::saveDialog() {
+#if defined ARCH_WASM
+	// Web: only paths in the persistent user directory can be saved to again
+	if (path == "" || !wasm::isUserPath(path)) {
+#else
 	if (path == "") {
+#endif
 		saveAsDialog();
 		return;
 	}
@@ -183,6 +191,13 @@ void Manager::saveAsDialog(bool setPath) {
 		filename = "Untitled.vcv";
 	}
 
+#if defined ARCH_WASM
+	// Web: "Save as" keeps the patch in <user>/patches (persistent, so Save, Revert and Open Recent work)
+	// and downloads a copy. "Save a copy" only downloads.
+	dir = setPath ? asset::user("patches") : wasm::exportDir();
+	system::createDirectories(dir);
+#endif
+
 	osdialog_filters* filters = osdialog_filters_parse(PATCH_FILTERS);
 	DEFER({osdialog_filters_free(filters);});
 
@@ -207,6 +222,10 @@ void Manager::saveAsDialog(bool setPath) {
 		osdialog_message(OSDIALOG_WARNING, OSDIALOG_OK, message.c_str());
 		return;
 	}
+
+#if defined ARCH_WASM
+	wasm::offerDownload(path);
+#endif
 
 	// Commit patch path
 	APP->history->setSaved();
@@ -391,6 +410,18 @@ void Manager::loadAction(std::string path) {
 		return;
 	}
 
+#if defined ARCH_WASM
+	// Web: patches opened from the file chooser or dropped on the page are in /tmp. Keep a copy in
+	// <user>/patches so the patch has a persistent path for Save, Revert and Open Recent.
+	path = wasm::importFile(path, asset::user("patches"));
+	if (path == "") {
+		// Import failed: keep the loaded patch, but untitled
+		this->path = "";
+		APP->history->setSaved();
+		return;
+	}
+#endif
+
 	this->path = path;
 	APP->history->setSaved();
 	pushRecentPath(path);
@@ -400,6 +431,14 @@ void Manager::loadAction(std::string path) {
 void Manager::loadDialog() {
 	if (!promptClear(string::translate("patch.loadConfirm")))
 		return;
+
+#if defined ARCH_WASM
+	// Web: the file chooser is asynchronous. The chosen file is loaded (and imported) in a later event.
+	wasm::openFileAsync(".vcv", [](const std::string& path) {
+		APP->patch->loadAction(path);
+	});
+	return;
+#endif
 
 	std::string dir;
 	if (this->path != "") {

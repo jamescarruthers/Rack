@@ -19,6 +19,8 @@ void OpenGlWidget::drawFramebuffer() {
 	glClearColor(0.0, 0.0, 0.0, 1.0);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
+#if !defined ARCH_WASM
+	// Fixed-function demo drawing; WebGL has no immediate mode.
 	glMatrixMode(GL_PROJECTION);
 	glLoadIdentity();
 	glOrtho(0.0, fbSize.x, 0.0, fbSize.y, -1.0, 1.0);
@@ -31,6 +33,7 @@ void OpenGlWidget::drawFramebuffer() {
 	glColor3f(0, 0, 1);
 	glVertex3f(0, fbSize.y, 0);
 	glEnd();
+#endif
 }
 
 

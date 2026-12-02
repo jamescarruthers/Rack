@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VCV Rack</title>
+<style>
+	html, body { margin: 0; padding: 0; background: #222; color: #ccc; font-family: sans-serif; overflow: hidden; }
+	/* The canvas fills the window. emscripten-glfw sets its CSS size to the window's inner size and its backing store
+	   to that size times devicePixelRatio, and follows window resizes and devicePixelRatio changes
+	   (wasm/src/window_wasm.cpp). touch-action: none keeps the browser from panning/zooming on touch input. */
+	html, body { width: 100%; height: 100%; }
+	#canvas { display: block; position: absolute; left: 0; top: 0; outline: none; touch-action: none; }
+	#loading { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); width: 360px; text-align: center; font-size: 14px; pointer-events: none; }
+	#bar { height: 6px; margin-top: 10px; background: #333; border-radius: 3px; overflow: hidden; }
+	#fill { height: 100%; width: 0; background: #e8b34a; transition: width 0.15s; }
+	#message { display: none; position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: 560px; padding: 20px 24px; background: #333; color: #eee; border-radius: 6px; font-size: 15px; line-height: 1.45; }
+	#message h1 { font-size: 18px; margin: 0 0 10px; }
+	#message code { background: #222; padding: 1px 4px; border-radius: 3px; }
+	#notice { display: none; position: absolute; right: 8px; bottom: 8px; max-width: 420px; padding: 8px 12px; background: #533; color: #eee; border-radius: 4px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="loading"><div id="status">Loading...</div><div id="bar"><div id="fill"></div></div></div>
+<div id="message" role="alert"></div>
+<div id="notice" role="status"></div>
+<canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+<script>
+	"use strict";
+	var loadingElement = document.getElementById("loading");
+	var statusElement = document.getElementById("status");
+	var fillElement = document.getElementById("fill");
+
+	function showMessage(title, html) {
+		loadingElement.style.display = "none";
+		var m = document.getElementById("message");
+		m.innerHTML = "<h1></h1><div></div>";
+		m.firstChild.textContent = title;
+		m.lastChild.innerHTML = html;
+		m.style.display = "block";
+	}
+
+	function showNotice(text) {
+		var n = document.getElementById("notice");
+		n.textContent = text;
+		n.style.display = "block";
+	}
+
+	var Module = {
+		canvas: document.getElementById("canvas"),
+		// Rack's logger writes to the console directly (emscripten_log). stdout/stderr go here.
+		print: function(text) { console.log(text); },
+		printErr: function(text) { console.error(text); },
+		// Emscripten reports "Downloading data... (loaded/total)" while Rack.data (about 18 MB) downloads
+		setStatus: function(text) {
+			if (!text) {
+				loadingElement.style.display = "none";
+				return;
+			}
+			var m = /^(.*?)\s*\((\d+)\/(\d+)\)$/.exec(text);
+			if (m) {
+				var loaded = +m[2], total = +m[3];
+				// With Content-Encoding (gzip, brotli) the browser reports the compressed size as total
+				var fraction = total > 0 ? Math.min(1, loaded / total) : 0;
+				fillElement.style.width = (fraction * 100).toFixed(1) + "%";
+				statusElement.textContent = "Downloading Rack (" + (loaded / 1048576).toFixed(1) + " MB" + (loaded <= total ? " of " + (total / 1048576).toFixed(1) + " MB" : "") + ")";
+			}
+			else {
+				statusElement.textContent = text;
+			}
+			loadingElement.style.display = "block";
+		},
+		monitorRunDependencies: function(left) {
+			if (left) statusElement.textContent = "Starting Rack...";
+		},
+		onRuntimeInitialized: function() {
+			Module.setStatus("");
+		},
+	};
+	window.addEventListener("error", function(e) {
+		// Benign browser notices that are reported as errors
+		if (/ResizeObserver loop/.test(e.message)) return;
+		showMessage("VCV Rack stopped with an error", "");
+		document.querySelector("#message div").textContent = String(e.message);
+	});
+	window.addEventListener("unhandledrejection", function(e) {
+		showMessage("VCV Rack stopped with an error", "");
+		document.querySelector("#message div").textContent = String(e.reason);
+	});
+
+	// Checks what Rack needs before loading it, so an unsupported browser gets an explanation instead of a blank page.
+	(function() {
+		var params = new URLSearchParams(location.search);
+		if (!window.isSecureContext) {
+			showMessage("This page must be served over HTTPS", "Browsers enable the features Rack needs (threads, audio worklets) only on secure pages: <code>https://</code> or <code>http://localhost</code>.");
+			return;
+		}
+		if (typeof WebAssembly !== "object") {
+			showMessage("WebAssembly is not available", "Rack needs a browser with WebAssembly support, such as a current version of Chrome, Edge, Firefox or Safari.");
+			return;
+		}
+		var gl = null;
+		try {
+			gl = document.createElement("canvas").getContext("webgl2");
+		}
+		catch (e) {}
+		if (!gl) {
+			showMessage("WebGL 2 is not available", "Rack draws with WebGL 2. Check that hardware acceleration is enabled in the browser settings and that the graphics driver is not blocked (see <code>chrome://gpu</code> or <code>about:support</code>).");
+			return;
+		}
+		var lose = gl.getExtension("WEBGL_lose_context");
+		if (lose) lose.loseContext();
+
+		if (!window.crossOriginIsolated) {
+			// Static hosts that cannot send COOP/COEP headers: a service worker adds them (wasm/js/coi-serviceworker.js).
+			// Reload at most once per tab session, so a host where this cannot work does not loop.
+			var tried = sessionStorage.getItem("rack-coi-reload");
+			if ("serviceWorker" in navigator && params.get("coi") !== "0" && !tried) {
+				statusElement.textContent = "Enabling cross-origin isolation...";
+				navigator.serviceWorker.register("coi-serviceworker.js").then(function(reg) {
+					var worker = reg.installing || reg.waiting || reg.active;
+					var reload = function() {
+						sessionStorage.setItem("rack-coi-reload", "1");
+						location.reload();
+					};
+					if (worker.state === "activated") reload();
+					else worker.addEventListener("statechange", function() { if (worker.state === "activated") reload(); });
+				}, function(err) {
+					showMessage("Cross-origin isolation is not available", "Rack needs <code>SharedArrayBuffer</code>, which browsers enable only on cross-origin isolated pages, and the service worker that would enable it could not be registered (" + String(err).replace(/</g, "&lt;") + "). The server must send <code>Cross-Origin-Opener-Policy: same-origin</code> and <code>Cross-Origin-Embedder-Policy: require-corp</code>.");
+				});
+				return;
+			}
+			showMessage("Cross-origin isolation is not available", "Rack needs <code>SharedArrayBuffer</code>, which browsers enable only when the page is cross-origin isolated. The server must send <code>Cross-Origin-Opener-Policy: same-origin</code> and <code>Cross-Origin-Embedder-Policy: require-corp</code> headers (see wasm/serve.py), or allow the service worker <code>coi-serviceworker.js</code> to add them" + (tried ? " (it was tried and did not take effect: private browsing windows and some browser settings disable service workers)" : "") + ".");
+			return;
+		}
+		sessionStorage.removeItem("rack-coi-reload");
+		if (typeof SharedArrayBuffer === "undefined") {
+			showMessage("SharedArrayBuffer is not available", "This browser does not provide <code>SharedArrayBuffer</code> even though the page is cross-origin isolated. Try a current version of Chrome, Edge, Firefox or Safari.");
+			return;
+		}
+		if (typeof AudioWorkletNode === "undefined") {
+			showNotice("This browser does not support AudioWorklet, so Rack runs without audio output.");
+		}
+
+		var script = document.createElement("script");
+		script.src = "Rack.js";
+		script.onerror = function() {
+			showMessage("Could not load Rack.js", "Check that Rack.js, Rack.wasm and Rack.data are next to this page on the server.");
+		};
+		document.body.appendChild(script);
+	})();
+</script>
+</body>
+</html>
