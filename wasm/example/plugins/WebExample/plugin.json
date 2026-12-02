@@ -1,0 +1,25 @@
+{
+  "slug": "WebExample",
+  "name": "Web Example",
+  "version": "2.0.0",
+  "license": "GPL-3.0-or-later",
+  "brand": "Example",
+  "author": "Example author",
+  "authorEmail": "",
+  "pluginUrl": "",
+  "authorUrl": "",
+  "manualUrl": "",
+  "sourceUrl": "",
+  "donateUrl": "",
+  "changelogUrl": "",
+  "modules": [
+    {
+      "slug": "Sine",
+      "name": "Sine",
+      "description": "Sine oscillator whose panel, knobs and ports are drawn in code",
+      "tags": [
+        "VCO"
+      ]
+    }
+  ]
+}

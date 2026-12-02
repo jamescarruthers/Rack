@@ -19,6 +19,7 @@
 #include <helpers.hpp>
 #if defined ARCH_WASM
 	#include <wasm/files.hpp>
+	#include <wasm/hidden.hpp>
 #endif
 
 
@@ -47,6 +48,11 @@ struct RackWidget::Internal {
 static ModuleWidget* moduleWidgetFromJson(json_t* moduleJ) {
 	plugin::Model* model = plugin::modelFromJson(moduleJ);
 	assert(model);
+#if defined ARCH_WASM
+	// Pasted or loaded selections skip hidden models: they must not get a ModuleWidget (see wasm/include/wasm/hidden.hpp)
+	if (wasm::isHidden(model))
+		throw Exception("Module %s is hidden in this build, not added", model->getFullName().c_str());
+#endif
 	INFO("Creating module %s", model->getFullName().c_str());
 	engine::Module* module = model->createModule();
 	assert(module);
@@ -264,6 +270,10 @@ void RackWidget::clear() {
 		removeModule(mw);
 		delete mw;
 	}
+#if defined ARCH_WASM
+	// Hidden modules and cables stay in the Engine until it is cleared; forget their positions and colors
+	wasm::clearData();
+#endif
 }
 
 void RackWidget::mergeJson(json_t* rootJ) {
@@ -281,6 +291,18 @@ void RackWidget::mergeJson(json_t* rootJ) {
 		int64_t id = json_integer_value(idJ);
 		// TODO Legacy v0.6?
 		ModuleWidget* mw = getModule(id);
+#if defined ARCH_WASM
+		// Hidden module: keep the position it was loaded with
+		if (!mw && wasm::hasHidden()) {
+			engine::Module* module = APP->engine->getModule(id);
+			if (module && wasm::isHidden(module)) {
+				json_t* posJ = wasm::getModulePos(id);
+				if (posJ)
+					json_object_set(moduleJ, "pos", posJ);
+				continue;
+			}
+		}
+#endif
 		if (!mw) {
 			WARN("Cannot find ModuleWidget %lld", (long long) id);
 			continue;
@@ -313,6 +335,18 @@ void RackWidget::mergeJson(json_t* rootJ) {
 			continue;
 		int64_t id = json_integer_value(idJ);
 		CableWidget* cw = getCable(id);
+#if defined ARCH_WASM
+		// Hidden cable: keep the color it was loaded with
+		if (!cw && wasm::hasHidden()) {
+			engine::Cable* cable = APP->engine->getCable(id);
+			if (cable && wasm::isHidden(cable)) {
+				std::string color = wasm::getCableColor(id);
+				if (!color.empty())
+					json_object_set_new(cableJ, "color", json_string(color.c_str()));
+				continue;
+			}
+		}
+#endif
 		if (!cw) {
 			WARN("Cannot find CableWidget %lld", (long long) id);
 			continue;
@@ -371,6 +405,15 @@ void RackWidget::fromJson(json_t* rootJ) {
 			continue;
 		}
 
+#if defined ARCH_WASM
+		// Hidden module: engine only, no ModuleWidget (see wasm/include/wasm/hidden.hpp)
+		if (wasm::isHidden(module)) {
+			INFO("Hidden module %s", module->model->getFullName().c_str());
+			wasm::setModulePos(module->id, json_object_get(moduleJ, "pos"));
+			continue;
+		}
+#endif
+
 		// Create ModuleWidget
 		INFO("Creating module widget %s", module->model->getFullName().c_str());
 		ModuleWidget* mw = module->model->createModuleWidget(module);
@@ -421,6 +464,15 @@ void RackWidget::fromJson(json_t* rootJ) {
 			WARN("Cannot find Cable %lld", (long long) id);
 			continue;
 		}
+
+#if defined ARCH_WASM
+		// Hidden cable (a hidden module at either end): engine only, no CableWidget
+		if (wasm::isHidden(cable)) {
+			json_t* colorJ = json_object_get(cableJ, "color");
+			wasm::setCableColor(cable->id, (colorJ && json_is_string(colorJ)) ? json_string_value(colorJ) : "");
+			continue;
+		}
+#endif
 
 		// Create CableWidget
 		CableWidget* cw = new CableWidget;
@@ -1351,6 +1403,10 @@ void RackWidget::deleteSelectionAction() {
 	std::set<ModuleWidget*> selectedModules = getSelected();
 	for (ModuleWidget* mw : selectedModules) {
 		mw->appendDisconnectActions(complexAction);
+#if defined ARCH_WASM
+		// Also cables to hidden modules (no CableWidgets), so undo restores them
+		wasm::removeHiddenCables(mw->module, complexAction);
+#endif
 
 		// history::ModuleRemove
 		history::ModuleRemove* moduleRemove = new history::ModuleRemove;
@@ -1694,8 +1750,42 @@ void RackWidget::updateExpanders() {
 				mwRight = mw2;
 		}
 
+#if defined ARCH_WASM
+		// Hidden modules have no position in the rack. Keep an expander link to one (as loaded from the patch) unless
+		// a visible module is now adjacent on that side, and keep the hidden module's link back consistent: restored
+		// when missing (e.g. after undoing the deletion of this module, the Engine unset it), unset when replaced.
+		int64_t leftId = mwLeft ? mwLeft->module->id : -1;
+		int64_t rightId = mwRight ? mwRight->module->id : -1;
+		if (wasm::hasHidden()) {
+			engine::Module* hiddenLeft = APP->engine->getModule(mw->module->leftExpander.moduleId);
+			if (wasm::isHidden(hiddenLeft)) {
+				if (!mwLeft) {
+					leftId = hiddenLeft->id;
+					if (hiddenLeft->rightExpander.moduleId < 0)
+						hiddenLeft->rightExpander.moduleId = mw->module->id;
+				}
+				else if (hiddenLeft->rightExpander.moduleId == mw->module->id) {
+					hiddenLeft->rightExpander.moduleId = -1;
+				}
+			}
+			engine::Module* hiddenRight = APP->engine->getModule(mw->module->rightExpander.moduleId);
+			if (wasm::isHidden(hiddenRight)) {
+				if (!mwRight) {
+					rightId = hiddenRight->id;
+					if (hiddenRight->leftExpander.moduleId < 0)
+						hiddenRight->leftExpander.moduleId = mw->module->id;
+				}
+				else if (hiddenRight->leftExpander.moduleId == mw->module->id) {
+					hiddenRight->leftExpander.moduleId = -1;
+				}
+			}
+		}
+		mw->module->leftExpander.moduleId = leftId;
+		mw->module->rightExpander.moduleId = rightId;
+#else
 		mw->module->leftExpander.moduleId = mwLeft ? mwLeft->module->id : -1;
 		mw->module->rightExpander.moduleId = mwRight ? mwRight->module->id : -1;
+#endif
 	}
 }
 

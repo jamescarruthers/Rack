@@ -13,6 +13,9 @@
 #include <settings.hpp>
 #include <patch.hpp>
 #include <asset.hpp>
+#if defined ARCH_WASM
+#include <wasm/branding.hpp>
+#endif
 
 
 namespace rack {
@@ -233,6 +236,10 @@ void Scene::onHoverKey(const HoverKeyEvent& e) {
 			e.consume(this);
 		}
 		if (e.isKeyCommand(GLFW_KEY_F1)) {
+#if defined ARCH_WASM
+			// Unbranded builds show no VCV links
+			if (wasm::isBranded())
+#endif
 			system::openBrowser("https://vcvrack.com/manual/");
 			e.consume(this);
 		}

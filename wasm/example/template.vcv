@@ -1,0 +1,34 @@
+{
+  "version": "2.0.0",
+  "zoom": 1.0,
+  "gridOffset": [0.0, 0.0],
+  "modules": [
+    {
+      "id": 1,
+      "plugin": "WebExample",
+      "model": "Sine",
+      "version": "2.0.0",
+      "params": [
+        {"id": 0, "value": 0.0},
+        {"id": 1, "value": 0.3}
+      ],
+      "pos": [0, 0]
+    },
+    {
+      "id": 2,
+      "plugin": "Core",
+      "model": "AudioInterface2",
+      "version": "2.0.0",
+      "params": [],
+      "data": {
+        "audio": {"driver": 20, "deviceName": "Default output"},
+        "dcFilter": true
+      },
+      "pos": [8, 0]
+    }
+  ],
+  "cables": [
+    {"id": 1, "outputModuleId": 1, "outputId": 0, "inputModuleId": 2, "inputId": 0, "color": "#f3374b"},
+    {"id": 2, "outputModuleId": 1, "outputId": 0, "inputModuleId": 2, "inputId": 1, "color": "#f3374b"}
+  ]
+}

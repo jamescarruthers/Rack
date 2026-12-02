@@ -27,6 +27,7 @@
 #include <library.hpp>
 #if defined ARCH_WASM
 	#include <wasm/files.hpp>
+	#include <wasm/branding.hpp>
 #endif
 
 
@@ -1054,6 +1055,19 @@ struct LibraryButton : MenuButton {
 ////////////////////
 
 
+#if defined ARCH_WASM
+/** Web: Help > Source code, if the build names where its source is published (SOURCE_URL, wasm/Makefile) */
+static void appendSourceCodeItem(ui::Menu* menu) {
+	std::string url = wasm::sourceUrl();
+	if (url == "")
+		return;
+	menu->addChild(createMenuItem("Source code", "", [=]() {
+		system::openBrowser(url);
+	}));
+}
+#endif
+
+
 struct HelpButton : MenuButton {
 	NotificationIcon* notification;
 
@@ -1070,6 +1084,14 @@ struct HelpButton : MenuButton {
 		menu->addChild(createSubmenuItem("🌐 " + string::translate("MenuBar.help.language"), "", [=](ui::Menu* menu) {
 			appendLanguageMenu(menu);
 		}));
+
+#if defined ARCH_WASM
+		// Web: a build with its own APP_NAME shows none of VCV's tips and links (wasm/include/wasm/branding.hpp)
+		if (!wasm::isBranded()) {
+			appendSourceCodeItem(menu);
+			return;
+		}
+#endif
 
 		menu->addChild(createMenuItem(string::translate("MenuBar.help.tips"), "", [=]() {
 			APP->scene->addChild(tipWindowCreate());
@@ -1099,6 +1121,10 @@ struct HelpButton : MenuButton {
 		menu->addChild(createMenuItem(string::translate("MenuBar.help.changelog"), "", [=]() {
 			system::openBrowser("https://github.com/VCVRack/Rack/blob/v2/CHANGELOG.md");
 		}));
+
+#if defined ARCH_WASM
+		appendSourceCodeItem(menu);
+#endif
 
 #if !defined ARCH_WASM
 		// Web: no update check (no network access); the page is updated by reloading
@@ -1172,7 +1198,12 @@ struct InfoLabel : ui::Label {
 			text += "     ";
 		}
 
+#if defined ARCH_WASM
+		// Web: a build with its own APP_NAME shows only that name
+		text += wasm::isBranded() ? (APP_NAME + " " + APP_EDITION_NAME + " " + APP_VERSION + " " + APP_OS_NAME + " " + APP_CPU_NAME) : wasm::appName();
+#else
 		text += APP_NAME + " " + APP_EDITION_NAME + " " + APP_VERSION + " " + APP_OS_NAME + " " + APP_CPU_NAME;
+#endif
 
 		Label::step();
 	}

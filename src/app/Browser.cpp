@@ -33,6 +33,12 @@
 #include <helpers.hpp>
 #include <FuzzySearchDatabase.hpp>
 #include <componentlibrary.hpp>
+#if defined ARCH_WASM
+#include <wasm/branding.hpp>
+#endif
+#if defined ARCH_WASM
+	#include <wasm/hidden.hpp>
+#endif
 
 
 namespace rack {
@@ -52,6 +58,11 @@ static void modelDbInit() {
 	for (plugin::Plugin* plugin : plugin::plugins) {
 		// Iterate model in plugin
 		for (plugin::Model* model : plugin->models) {
+#if defined ARCH_WASM
+			// Hidden models are not listed (see wasm/include/wasm/hidden.hpp)
+			if (wasm::isHidden(model))
+				continue;
+#endif
 			// Get search fields for model
 			std::string tagStr;
 			for (int tagId : model->tagIds) {
@@ -545,11 +556,17 @@ struct Browser : widget::OpaqueWidget {
 		zoomButton->browser = this;
 		headerLayout->addChild(zoomButton);
 
+#if defined ARCH_WASM
+		// Unbranded builds show no VCV links
+		if (wasm::isBranded())
+#endif
+		{
 		UrlButton* libraryButton = new UrlButton;
 		libraryButton->box.size.x = 150;
 		libraryButton->text = string::translate("Browser.browseLibrary");
 		libraryButton->url = "https://library.vcvrack.com/";
 		headerLayout->addChild(libraryButton);
+		}
 
 		// Model container
 		modelScroll = new ui::ScrollWidget;
@@ -582,6 +599,11 @@ struct Browser : widget::OpaqueWidget {
 			// Iterate models in plugin
 			int modelIndex = 0;
 			for (plugin::Model* model : plugin->models) {
+#if defined ARCH_WASM
+				// Hidden models get no ModelBox, whose preview would create a ModuleWidget and load the panel
+				if (wasm::isHidden(model))
+					continue;
+#endif
 				// Create ModelBox
 				ModelBox* modelBox = new ModelBox;
 				modelBox->setModel(model);
@@ -635,6 +657,10 @@ struct Browser : widget::OpaqueWidget {
 		// Filter hidden
 		if (model->hidden)
 			return false;
+#if defined ARCH_WASM
+		if (wasm::isHidden(model))
+			return false;
+#endif
 
 		// Filter moduleInfo setting if enabled is false
 		settings::ModuleInfo* mi = settings::getModuleInfo(model->plugin->slug, model->slug);
@@ -912,6 +938,11 @@ inline void BrandButton::onAction(const ActionEvent& e) {
 	// Collect brands from all plugins
 	std::set<std::string, string::CaseInsensitiveCompare> brands;
 	for (plugin::Plugin* plugin : plugin::plugins) {
+#if defined ARCH_WASM
+		// Plugins whose models are all hidden do not contribute a brand
+		if (wasm::isHidden(plugin))
+			continue;
+#endif
 		brands.insert(plugin->brand);
 	}
 

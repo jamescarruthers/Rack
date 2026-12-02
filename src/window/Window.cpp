@@ -34,6 +34,7 @@
 
 #if defined ARCH_WASM
 	#include <emscripten.h>
+	#include <wasm/branding.hpp>
 #endif
 
 
@@ -740,7 +741,12 @@ void Window::step() {
 	gamepad::step();
 
 	// Set window title
+#if defined ARCH_WASM
+	// Web: the window title is the page title. A build with its own APP_NAME shows only that name.
+	std::string windowTitle = wasm::isBranded() ? (APP_NAME + " " + APP_EDITION_NAME + " " + APP_VERSION) : wasm::appName();
+#else
 	std::string windowTitle = APP_NAME + " " + APP_EDITION_NAME + " " + APP_VERSION;
+#endif
 	if (APP->patch->path != "") {
 		windowTitle += " - ";
 		if (!APP->history->isSaved())

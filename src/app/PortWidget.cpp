@@ -8,6 +8,9 @@
 #include <engine/Engine.hpp>
 #include <settings.hpp>
 #include <helpers.hpp>
+#if defined ARCH_WASM
+	#include <wasm/hidden.hpp>
+#endif
 
 
 namespace rack {
@@ -566,6 +569,13 @@ void PortWidget::onDragDrop(const DragDropEvent& e) {
 				continue;
 			}
 		}
+#if defined ARCH_WASM
+		// A visible cable plugged into an input replaces the input's hidden cables, which have no CableWidget and
+		// cannot be seen or unplugged (see wasm/include/wasm/hidden.hpp). Recorded in the drag's history before the
+		// CableAdd below, so undo restores them.
+		if (cw->inputPort && cw->inputPort->module)
+			wasm::removeHiddenInputCables(cw->inputPort->module, cw->inputPort->portId, pwOrigin->internal->history);
+#endif
 		cw->updateCable();
 
 		// This should always be true since the ComplexAction is created in onDragStart()

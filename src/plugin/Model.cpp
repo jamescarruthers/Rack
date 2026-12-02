@@ -11,6 +11,9 @@
 #include <ui/MenuSeparator.hpp>
 #include <helpers.hpp>
 #include <window/Window.hpp>
+#if defined ARCH_WASM
+#include <wasm/branding.hpp>
+#endif
 
 
 namespace rack {
@@ -143,6 +146,10 @@ void Model::appendContextMenu(ui::Menu* menu, bool inBrowser) {
 	menu->addChild(new ui::MenuSeparator);
 
 	// VCV Library page
+#if defined ARCH_WASM
+	// Unbranded builds show no VCV links
+	if (wasm::isBranded())
+#endif
 	menu->addChild(createMenuItem(string::translate("Model.library"), "", [=]() {
 		system::openBrowser("https://library.vcvrack.com/" + plugin->slug + "/" + slug);
 	}));

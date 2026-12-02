@@ -1,0 +1,14 @@
+Example of a build-time patch kept outside the Rack repository (WebExample_PATCHES_DIR in site.mk).
+Applied with patch -p1 to a copy of the plugin's src/ in the build directory; the checkout is not modified.
+
+--- a/src/plugin.cpp	2026-12-02 19:45:06
++++ b/src/plugin.cpp	2026-12-02 19:45:06
+@@ -13,7 +13,7 @@
+ 
+ // Changed by the build-time patch in wasm/example/patches/WebExample/, so a test can see that patches from a
+ // directory outside the Rack repository are applied. Saved in the module's JSON as "buildNote".
+-static const char* const BUILD_NOTE = "unpatched";
++static const char* const BUILD_NOTE = "patched for the web";
+ 
+ 
+ struct Sine : Module {

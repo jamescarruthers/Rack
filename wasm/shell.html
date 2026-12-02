@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VCV Rack</title>
+<!-- wasm/Makefile replaces the placeholders APP_NAME and SOURCE_URL, written between @ signs, with HTML-escaped
+     values when it copies this file to index.html. A site's own shell (SHELL_HTML) can use them too. -->
+<title>@APP_NAME@</title>
+<meta name="application-name" content="@APP_NAME@">
+<link rel="icon" href="data:,">
 <style>
 	html, body { margin: 0; padding: 0; background: #222; color: #ccc; font-family: sans-serif; overflow: hidden; }
 	/* The canvas fills the window. emscripten-glfw sets its CSS size to the window's inner size and its backing store
@@ -17,11 +21,13 @@
 	#message { display: none; position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); max-width: 560px; padding: 20px 24px; background: #333; color: #eee; border-radius: 6px; font-size: 15px; line-height: 1.45; }
 	#message h1 { font-size: 18px; margin: 0 0 10px; }
 	#message code { background: #222; padding: 1px 4px; border-radius: 3px; }
+	#source { margin-top: 14px; font-size: 12px; pointer-events: auto; }
+	#source a { color: #999; }
 	#notice { display: none; position: absolute; right: 8px; bottom: 8px; max-width: 420px; padding: 8px 12px; background: #533; color: #eee; border-radius: 4px; font-size: 13px; }
 </style>
 </head>
 <body>
-<div id="loading"><div id="status">Loading...</div><div id="bar"><div id="fill"></div></div></div>
+<div id="loading"><div id="status">Loading...</div><div id="bar"><div id="fill"></div></div><div id="source"><a href="@SOURCE_URL@" target="_blank" rel="noopener">Source code</a></div></div>
 <div id="message" role="alert"></div>
 <div id="notice" role="status"></div>
 <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
@@ -30,6 +36,9 @@
 	var loadingElement = document.getElementById("loading");
 	var statusElement = document.getElementById("status");
 	var fillElement = document.getElementById("fill");
+	var appName = document.querySelector('meta[name="application-name"]').content;
+	var sourceLink = document.querySelector("#source a");
+	if (!sourceLink.getAttribute("href")) sourceLink.parentNode.style.display = "none";
 
 	function showMessage(title, html) {
 		loadingElement.style.display = "none";
@@ -51,7 +60,7 @@
 		// Rack's logger writes to the console directly (emscripten_log). stdout/stderr go here.
 		print: function(text) { console.log(text); },
 		printErr: function(text) { console.error(text); },
-		// Emscripten reports "Downloading data... (loaded/total)" while Rack.data (about 18 MB) downloads
+		// Emscripten reports "Downloading data... (loaded/total)" while Rack.data (2 to 5 MB) downloads
 		setStatus: function(text) {
 			if (!text) {
 				loadingElement.style.display = "none";
@@ -80,11 +89,11 @@
 	window.addEventListener("error", function(e) {
 		// Benign browser notices that are reported as errors
 		if (/ResizeObserver loop/.test(e.message)) return;
-		showMessage("VCV Rack stopped with an error", "");
+		showMessage(appName + " stopped with an error", "");
 		document.querySelector("#message div").textContent = String(e.message);
 	});
 	window.addEventListener("unhandledrejection", function(e) {
-		showMessage("VCV Rack stopped with an error", "");
+		showMessage(appName + " stopped with an error", "");
 		document.querySelector("#message div").textContent = String(e.reason);
 	});
 
@@ -111,6 +120,12 @@
 		var lose = gl.getExtension("WEBGL_lose_context");
 		if (lose) lose.loseContext();
 
+		if (!window.crossOriginIsolated && window.top !== window) {
+			// Embedded in an iframe: isolation is decided by the top-level page, which a service worker registered
+			// from here cannot change.
+			showMessage("Cross-origin isolation is not available", "Rack needs <code>SharedArrayBuffer</code>, which browsers enable only when the page is cross-origin isolated. This page is embedded in a frame, so the page that embeds it must be cross-origin isolated (send <code>Cross-Origin-Opener-Policy: same-origin</code> and <code>Cross-Origin-Embedder-Policy: require-corp</code>, or use a service worker that adds them), and a frame from another origin needs <code>allow=\"cross-origin-isolated\"</code>.");
+			return;
+		}
 		if (!window.crossOriginIsolated) {
 			// Static hosts that cannot send COOP/COEP headers: a service worker adds them (wasm/js/coi-serviceworker.js).
 			// Reload at most once per tab session, so a host where this cannot work does not loop.

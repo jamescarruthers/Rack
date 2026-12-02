@@ -15,6 +15,9 @@
 #include <settings.hpp>
 #include <plugin.hpp>
 #if defined ARCH_WASM
+#include <wasm/branding.hpp>
+#endif
+#if defined ARCH_WASM
 	#include <wasm/files.hpp>
 #endif
 
@@ -631,6 +634,14 @@ bool Manager::checkUnavailableModulesJson(json_t* rootJ) {
 	}
 
 	if (!pluginModuleSlugs.empty()) {
+#if defined ARCH_WASM
+		// Unbranded builds show no VCV links
+		if (!wasm::isBranded()) {
+			std::string msg = "This patch uses modules that are not available here:\n" + string::join(pluginModuleSlugs, "\n");
+			osdialog_message(OSDIALOG_WARNING, OSDIALOG_OK, msg.c_str());
+			return true;
+		}
+#endif
 		// Ask user to open browser
 		std::string msg = string::f(string::translate("patch.unavailableModules"), string::join(pluginModuleSlugs, "\n"));
 		if (osdialog_message(OSDIALOG_WARNING, OSDIALOG_YES_NO, msg.c_str())) {

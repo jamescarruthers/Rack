@@ -19,6 +19,7 @@
 #include <componentlibrary.hpp>
 #if defined ARCH_WASM
 	#include <wasm/files.hpp>
+	#include <wasm/hidden.hpp>
 #endif
 
 
@@ -69,6 +70,11 @@ engine::Module* ModuleWidget::getModule() {
 
 void ModuleWidget::setModule(engine::Module* module) {
 	if (this->module) {
+#if defined ARCH_WASM
+		// Cables to hidden modules have no CableWidget, so disconnect() did not remove them. The Engine requires a
+		// removed module to have no cables. (Delete actions record them in history before this, see removeAction().)
+		wasm::removeHiddenCables(this->module);
+#endif
 		APP->engine->removeModule(this->module);
 		delete this->module;
 		this->module = NULL;
@@ -948,6 +954,10 @@ void ModuleWidget::removeAction() {
 
 	// Disconnect cables
 	appendDisconnectActions(h);
+#if defined ARCH_WASM
+	// Also cables to hidden modules (no CableWidgets), so undo restores them
+	wasm::removeHiddenCables(module, h);
+#endif
 
 	// Unset module position from rack.
 	APP->scene->rack->updateModuleOldPositions();

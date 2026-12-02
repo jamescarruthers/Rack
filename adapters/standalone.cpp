@@ -32,6 +32,10 @@
 #endif
 #include <osdialog.h>
 
+#if defined ARCH_WASM
+	#include <wasm/branding.hpp>
+#endif
+
 #if defined ARCH_MAC
 	#define GLFW_EXPOSE_NATIVE_COCOA
 	#include <GLFW/glfw3native.h> // for glfwGetOpenedFilenames()
@@ -188,6 +192,14 @@ int main(int argc, char* argv[]) {
 			exit(1);
 		}
 	}
+
+#if defined ARCH_WASM
+	// Web: the tips are about VCV's products and website; a build with its own APP_NAME (wasm/Makefile) does not
+	// show them
+	if (!wasm::isBranded())
+		settings::showTipsOnLaunch = false;
+	INFO("Web build: app name \"%s\", hidden plugins \"%s\"", wasm::appName().c_str(), wasm::hiddenPluginsSpec().c_str());
+#endif
 
 	// Check existence of the system res/ directory
 	std::string resDir = asset::system("res");

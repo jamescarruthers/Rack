@@ -3,6 +3,9 @@
 #include <app/Scene.hpp>
 #include <engine/Cable.hpp>
 #include <engine/Engine.hpp>
+#if defined ARCH_WASM
+	#include <wasm/hidden.hpp>
+#endif
 
 
 namespace rack {
@@ -61,6 +64,13 @@ void ModuleAdd::undo() {
 }
 
 void ModuleAdd::redo() {
+#if defined ARCH_WASM
+	// Hidden models never get a ModuleWidget (see wasm/include/wasm/hidden.hpp)
+	if (wasm::isHidden(model)) {
+		WARN("Not recreating hidden module %s", model->getFullName().c_str());
+		return;
+	}
+#endif
 	INFO("Creating module %s", model->getFullName().c_str());
 	engine::Module* module = model->createModule();
 	module->id = moduleId;
@@ -169,6 +179,18 @@ bool CableAdd::isCable(app::CableWidget* cw) const {
 
 void CableAdd::undo() {
 	app::CableWidget* cw = APP->scene->rack->getCable(cableId);
+#if defined ARCH_WASM
+	// Hidden cable: only in the engine (see wasm/include/wasm/hidden.hpp)
+	if (!cw) {
+		engine::Cable* cable = APP->engine->getCable(cableId);
+		if (cable && wasm::isHidden(cable)) {
+			wasm::setCableColor(cableId, "");
+			APP->engine->removeCable(cable);
+			delete cable;
+		}
+		return;
+	}
+#endif
 	if (!cw)
 		return;
 	APP->scene->rack->removeCable(cw);
@@ -191,6 +213,14 @@ void CableAdd::redo() {
 	}
 	cable->outputId = outputId;
 	APP->engine->addCable(cable);
+
+#if defined ARCH_WASM
+	// Hidden cable: no CableWidget
+	if (wasm::isHidden(cable)) {
+		wasm::setCableColor(cable->id, color.a > 0.f ? color::toHexString(color) : "");
+		return;
+	}
+#endif
 
 	app::CableWidget* cw = new app::CableWidget;
 	cw->setCable(cable);
